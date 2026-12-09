@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { makeDemoSlots, toggleDemoSlot, summarizeSlots } from '../utils/parkingDemo.mjs';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Activity, Car, CheckCircle, Clock, Percent, AlertCircle, Zap, Cpu, Search, TrendingUp, Play, Pause, Lightbulb, Shield, Thermometer, Wind, Scale } from 'lucide-react';
 import InteractiveMap from '../components/InteractiveMap';
@@ -7,15 +8,17 @@ import toast, { Toaster } from 'react-hot-toast';
 import { CloudSun, Sun } from 'lucide-react';
 
 const Dashboard = () => {
-  const [slots, setSlots] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [slots, setSlots] = useState(makeDemoSlots);
+  const [mode, setMode] = useState('demo');
+  const [liveError, setLiveError] = useState('');
+  const [loading, setLoading] = useState(false);
   const [logs, setLogs] = useState([]);
   const [autoNavigateTarget, setAutoNavigateTarget] = useState(null);
   const [optimizationMode, setOptimizationMode] = useState('balanced');
   const [isSimulationActive, setIsSimulationActive] = useState(false);
   const [insights, setInsights] = useState([
-    { id: 1, text: "AI predicts 85% occupancy by 14:00.", type: "info" },
-    { id: 2, text: "Routing efficiency up 12% today.", type: "success" }
+    { id: 1, text: "Example forecast: 85% occupancy by 14:00.", type: "info" },
+    { id: 2, text: "Example routing metric: 12% improvement.", type: "success" }
   ]);
   
   const [stats, setStats] = useState({
@@ -68,125 +71,50 @@ const Dashboard = () => {
     });
   };
 
-  const fetchSlots = async (isBackground = false) => {
-    try {
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-      const res = await axios.get(`${API_URL}/api/slots`);
-      const data = res.data;
-      
-      // Detect changes for logs if not first load
-      if (slots.length > 0 && isBackground) {
-        data.forEach(newSlot => {
-          const oldSlot = slots.find(s => s.slotId === newSlot.slotId);
-          if (oldSlot && oldSlot.status !== newSlot.status) {
-            if (newSlot.status === 'occupied') addLog(`Slot ${newSlot.slotId} occupied`, 'error');
-            else if (newSlot.status === 'available') addLog(`Slot ${newSlot.slotId} freed`, 'success');
-          }
-        });
-      }
-
-      setSlots(data);
-      
-      const total = data.length;
-      const available = data.filter(s => s.status === 'available').length;
-      const occupied = data.filter(s => s.status === 'occupied').length;
-      const reserved = data.filter(s => s.status === 'reserved').length;
-      
-      const confidences = data.filter(s => s.status === 'available').map(s => s.predictionPercentage);
-      const avgConf = confidences.length ? Math.round(confidences.reduce((a, b) => a + b, 0) / confidences.length) : 0;
-      
-      const occRate = total ? Math.round(((occupied + reserved) / total) * 100) : 0;
-      
-      setStats({
-        total,
-        available,
-        occupied,
-        reserved,
-        occupancyRate: occRate,
-        avgConfidence: avgConf,
-        waitTime: available > 5 ? '1 min' : (available > 0 ? '3 mins' : '15+ mins')
-      });
-      
-      setCurrentSurge(occRate > 70 ? 2.5 : occRate > 40 ? 1.5 : 1.0);
-      
-      if (!isBackground && data.length > 0) {
-        addLog('AI Grid Synced with Sensors', 'info');
-      }
-      
-      setLoading(false);
-    } catch (error) {
-      console.error('Error fetching slots', error);
-      setLoading(false);
-    }
-  };
-
+  // Live mode is read-only. Demo interactions never mutate shared records.
   useEffect(() => {
-    fetchSlots();
-    const interval = setInterval(() => fetchSlots(true), 5000);
-    const clockInterval = setInterval(() => setTime(new Date()), 1000);
-    
-    // Initial logs
-    addLog('System initialized. Awaiting sensor input.', 'info');
-    
-    return () => {
-      clearInterval(interval);
-      clearInterval(clockInterval);
+    if (mode !== 'live') return;
+    let active = true;
+    const controller = new AbortController();
+    const fetchSlots = async () => {
+      try {
+        const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+        const res = await axios.get(`${API_URL}/api/slots`, {signal:controller.signal,timeout:8000});
+        if (active) { setSlots(Array.isArray(res.data)?res.data:[]); setLiveError(''); }
+      } catch (error) { if(active){setLiveError('Live data unavailable. No simulated data is shown in this mode.');setSlots([]);} }
+      finally { if(active)setLoading(false); }
     };
-  }, []);
+    fetchSlots();
+    const interval=setInterval(fetchSlots,5000);
+    return ()=>{active=false;controller.abort();clearInterval(interval);};
+  }, [mode]);
 
-  // Dynamic Traffic Simulation
-  useEffect(() => {
-    if (slots.length === 0 || !isSimulationActive) return;
-    const trafficInterval = setInterval(async () => {
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-      // Simulate random cars entering/leaving
-      if (Math.random() > 0.6) {
-        const availableSlots = slots.filter(s => s.status === 'available');
-        if (availableSlots.length > 0) {
-          const randomSlot = availableSlots[Math.floor(Math.random() * availableSlots.length)];
-          setAutoNavigateTarget(randomSlot);
-          addLog(`Vehicle entered Gate A. AI routing to ${randomSlot.slotId}`, 'info');
-          
-          if (availableSlots.length < 5) {
-            setInsights(prev => [{ id: Date.now(), text: "High congestion predicted in 5 mins. Recommend rerouting to overflow zone.", type: "warning" }, ...prev].slice(0,3));
-          }
-        }
-      } else if (Math.random() > 0.7) {
-        const occupiedSlots = slots.filter(s => s.status === 'occupied');
-        if (occupiedSlots.length > 0) {
-          const randomSlot = occupiedSlots[Math.floor(Math.random() * occupiedSlots.length)];
-          try {
-            await axios.put(`${API_URL}/api/free-slot/${randomSlot.slotId}`);
-            addLog(`Vehicle exited ${randomSlot.slotId}. Sensor updated.`, 'info');
-            fetchSlots(true);
-          } catch (e) {}
-        }
-      }
-    }, 12000);
-    return () => clearInterval(trafficInterval);
-  }, [slots]);
-
-  const handleSlotClick = async (slot) => {
-    if (slot.status === 'reserved') {
-      toast.error(`Slot ${slot.slotId} is reserved for VIP/Disabled parking.`);
-      return;
-    }
-    
-    try {
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-      if (slot.status === 'available') {
-        toast.success(`Navigating to Slot ${slot.slotId}...`, { icon: '🤖' });
-        addLog(`A* route calculated for ${slot.slotId}`, 'info');
-        await axios.put(`${API_URL}/api/occupy-slot/${slot.slotId}`);
-      } else if (slot.status === 'occupied') {
-        toast('Vehicle exited. Freeing slot...', { icon: '👋' });
-        await axios.put(`${API_URL}/api/free-slot/${slot.slotId}`);
-      }
-      fetchSlots(true);
-    } catch (error) {
-      console.error('Error updating slot', error);
-      toast.error('Connection error. Try again.');
-    }
+  useEffect(()=>{
+    const summary=summarizeSlots(slots);
+    setStats(summary);
+    setCurrentSurge(summary.occupancyRate>70?2.5:summary.occupancyRate>40?1.5:1);
+  },[slots]);
+  useEffect(()=>{const clock=setInterval(()=>setTime(new Date()),1000);return()=>clearInterval(clock);},[]);
+  const switchMode = (next) => {
+    setIsSimulationActive(false);setAutoNavigateTarget(null);setLiveError('');setLogs([]);
+    setSlots(next==='demo'?makeDemoSlots():[]);setLoading(next==='live');setMode(next);
+  };
+  useEffect(()=>{
+    if(mode!=='demo'||!isSimulationActive)return;
+    const timer=setInterval(()=>{
+      setSlots(prev=>{
+        const eligible=prev.filter(s=>s.status!=='reserved');
+        if(!eligible.length)return prev;
+        return toggleDemoSlot(prev,eligible[Math.floor(Math.random()*eligible.length)].slotId);
+      });
+    },12000);
+    return()=>clearInterval(timer);
+  },[mode,isSimulationActive]);
+  const handleSlotClick = (slot) => {
+    if(mode!=='demo'){toast('Live view is read-only. Switch to Demo to simulate parking.');return;}
+    if(slot.status==='reserved'){toast.error('Reserved slots cannot be modified.');return;}
+    setSlots(prev=>toggleDemoSlot(prev,slot.slotId));
+    addLog(`Demo slot ${slot.slotId} toggled`,'info');
   };
 
   const findBestSlot = () => {
@@ -232,16 +160,9 @@ const Dashboard = () => {
     });
   };
 
-  const seedSlots = async () => {
-    toast.loading('Initializing AI Grid...', { id: 'seed' });
-    const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-    await axios.post(`${API_URL}/api/seed-slots`);
-    fetchSlots();
-    toast.success('AI Grid Initialized!', { id: 'seed' });
-    addLog('Grid seeded with AI simulation data', 'info');
-  };
+  const seedSlots=()=>{if(mode!=='demo')return;setSlots(makeDemoSlots());setAutoNavigateTarget(null);setIsSimulationActive(false);toast.success('Local demo grid reset');};
 
-  if (loading && slots.length === 0) {
+  if (loading && slots.length === 0 && mode === 'demo') {
     return (
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="min-h-screen flex items-center justify-center pt-20">
         <div className="flex flex-col items-center gap-6">
@@ -279,11 +200,11 @@ const Dashboard = () => {
               <span className="px-2 py-0.5 text-[10px] bg-red-500/20 text-red-400 border border-red-500/50 rounded flex items-center gap-1 animate-pulse"><div className="w-1.5 h-1.5 bg-red-500 rounded-full"></div> LIVE SIM</span>
             )}
           </h1>
-          <p className="text-gray-400 mt-1">Real-time smart city parking simulation</p>
+          <p className="text-gray-400 mt-1">{mode === "demo" ? "Local educational simulation — no shared data changes" : "Live database view — read-only"}</p><div className="flex flex-wrap gap-2 mt-3" role="group" aria-label="Parking data mode"><button type="button" aria-pressed={mode==="demo"} onClick={()=>switchMode("demo")} className="px-3 py-2 rounded-lg border border-gray-600">Demo sandbox</button><button type="button" aria-pressed={mode==="live"} onClick={()=>switchMode("live")} className="px-3 py-2 rounded-lg border border-gray-600">Live read-only</button>{mode==="demo"&&<button type="button" onClick={seedSlots} className="px-3 py-2 rounded-lg border border-gray-600">Reset demo</button>}</div>{liveError&&<p role="alert" className="text-amber-300 mt-2">{liveError}</p>}
         </div>
         
         <div className="flex gap-4">
-          {slots.length > 0 && (
+          {mode === "demo" && slots.length > 0 && (
             <>
               <motion.button 
                 whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
@@ -303,7 +224,7 @@ const Dashboard = () => {
               </motion.button>
             </>
           )}
-          {slots.length === 0 && (
+          {mode === "demo" && slots.length === 0 && (
             <motion.button 
               whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
               onClick={seedSlots} 
@@ -393,7 +314,7 @@ const Dashboard = () => {
                 <AlertCircle size={64} className="text-gray-600" />
               </div>
               <h3 className="text-2xl font-bold mb-3 text-white">Grid Offline</h3>
-              <p className="text-gray-400 max-w-md mx-auto">Sensors are currently disconnected. Initialize the AI Grid to boot up the system and connect to parking node endpoints.</p>
+              <p className="text-gray-400 max-w-md mx-auto">No parking slots available in this view. Switch to Demo sandbox to explore the simulator.</p>
             </div>
           )}
         </div>
