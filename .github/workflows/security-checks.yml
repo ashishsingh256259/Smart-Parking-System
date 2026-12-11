@@ -18,3 +18,11 @@ jobs:
       - name: Install server dependencies
         working-directory: server
         run: npm install --no-audit --no-fund
+      - run: node --check server/controllers/parkingController.js
+      - run: node --test client/tests/parking.test.mjs
+      - name: Install client dependencies
+        working-directory: client
+        run: npm install --no-audit --no-fund
+      - name: Build client
+        working-directory: client
+        run: npm run build
