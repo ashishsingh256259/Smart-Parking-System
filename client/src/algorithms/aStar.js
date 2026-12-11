@@ -13,6 +13,8 @@ class Node {
 }
 
 export const aStar = (gridSizeX, gridSizeY, startCoords, targetCoords, obstacles) => {
+  const valid = p => p && Number.isInteger(p.x) && Number.isInteger(p.y) && p.x >= 0 && p.y >= 0 && p.x < gridSizeX && p.y < gridSizeY;
+  if (!Number.isInteger(gridSizeX) || !Number.isInteger(gridSizeY) || gridSizeX < 1 || gridSizeY < 1 || gridSizeX > 100 || gridSizeY > 100 || !valid(startCoords) || !valid(targetCoords)) return {path:[],visitedNodes:[]};
   // Initialize grid
   let grid = new Array(gridSizeX);
   for (let i = 0; i < gridSizeX; i++) {
@@ -24,7 +26,7 @@ export const aStar = (gridSizeX, gridSizeY, startCoords, targetCoords, obstacles
 
   // Set obstacles
   obstacles.forEach(obs => {
-    if (obs.x < gridSizeX && obs.y < gridSizeY) {
+    if (valid(obs)) {
       grid[obs.x][obs.y].isWall = true;
     }
   });
@@ -32,9 +34,7 @@ export const aStar = (gridSizeX, gridSizeY, startCoords, targetCoords, obstacles
   const start = grid[startCoords.x][startCoords.y];
   const target = grid[targetCoords.x][targetCoords.y];
   
-  // A spot might be an obstacle but if it's the target, we must temporarily make it not a wall to reach it
-  const targetWasWall = target.isWall;
-  target.isWall = false;
+  if(start.isWall || target.isWall) return {path:[],visitedNodes:[]};
 
   let openSet = [start];
   let closedSet = [];
@@ -63,7 +63,7 @@ export const aStar = (gridSizeX, gridSizeY, startCoords, targetCoords, obstacles
       }
       
       // Restore wall state
-      if (targetWasWall) target.isWall = true;
+
       
       return { path: path.reverse(), visitedNodes };
     }
@@ -110,7 +110,7 @@ export const aStar = (gridSizeX, gridSizeY, startCoords, targetCoords, obstacles
   }
 
   // Restore wall state
-  if (targetWasWall) target.isWall = true;
+
 
   // No path found
   return { path: [], visitedNodes };

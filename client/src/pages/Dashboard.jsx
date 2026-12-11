@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { makeDemoSlots, toggleDemoSlot, summarizeSlots } from '../utils/parkingDemo.mjs';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Activity, Car, CheckCircle, Clock, Percent, AlertCircle, Zap, Cpu, Search, TrendingUp, Play, Pause, Lightbulb, Shield, Thermometer, Wind, Scale } from 'lucide-react';
 import InteractiveMap from '../components/InteractiveMap';
@@ -7,15 +8,17 @@ import toast, { Toaster } from 'react-hot-toast';
 import { CloudSun, Sun } from 'lucide-react';
 
 const Dashboard = () => {
-  const [slots, setSlots] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [slots, setSlots] = useState(makeDemoSlots);
+  const [mode, setMode] = useState('demo');
+  const [liveError, setLiveError] = useState('');
+  const [loading, setLoading] = useState(false);
   const [logs, setLogs] = useState([]);
   const [autoNavigateTarget, setAutoNavigateTarget] = useState(null);
   const [optimizationMode, setOptimizationMode] = useState('balanced');
   const [isSimulationActive, setIsSimulationActive] = useState(false);
   const [insights, setInsights] = useState([
-    { id: 1, text: "AI predicts 85% occupancy by 14:00.", type: "info" },
-    { id: 2, text: "Routing efficiency up 12% today.", type: "success" }
+    { id: 1, text: "Example forecast: 85% occupancy by 14:00.", type: "info" },
+    { id: 2, text: "Example routing metric: 12% improvement.", type: "success" }
   ]);
   
   const [stats, setStats] = useState({
@@ -68,125 +71,52 @@ const Dashboard = () => {
     });
   };
 
-  const fetchSlots = async (isBackground = false) => {
-    try {
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-      const res = await axios.get(`${API_URL}/api/slots`);
-      const data = res.data;
-      
-      // Detect changes for logs if not first load
-      if (slots.length > 0 && isBackground) {
-        data.forEach(newSlot => {
-          const oldSlot = slots.find(s => s.slotId === newSlot.slotId);
-          if (oldSlot && oldSlot.status !== newSlot.status) {
-            if (newSlot.status === 'occupied') addLog(`Slot ${newSlot.slotId} occupied`, 'error');
-            else if (newSlot.status === 'available') addLog(`Slot ${newSlot.slotId} freed`, 'success');
-          }
-        });
-      }
-
-      setSlots(data);
-      
-      const total = data.length;
-      const available = data.filter(s => s.status === 'available').length;
-      const occupied = data.filter(s => s.status === 'occupied').length;
-      const reserved = data.filter(s => s.status === 'reserved').length;
-      
-      const confidences = data.filter(s => s.status === 'available').map(s => s.predictionPercentage);
-      const avgConf = confidences.length ? Math.round(confidences.reduce((a, b) => a + b, 0) / confidences.length) : 0;
-      
-      const occRate = total ? Math.round(((occupied + reserved) / total) * 100) : 0;
-      
-      setStats({
-        total,
-        available,
-        occupied,
-        reserved,
-        occupancyRate: occRate,
-        avgConfidence: avgConf,
-        waitTime: available > 5 ? '1 min' : (available > 0 ? '3 mins' : '15+ mins')
-      });
-      
-      setCurrentSurge(occRate > 70 ? 2.5 : occRate > 40 ? 1.5 : 1.0);
-      
-      if (!isBackground && data.length > 0) {
-        addLog('AI Grid Synced with Sensors', 'info');
-      }
-      
-      setLoading(false);
-    } catch (error) {
-      console.error('Error fetching slots', error);
-      setLoading(false);
-    }
-  };
-
+  // Live mode is read-only. Demo interactions never mutate shared records.
   useEffect(() => {
-    fetchSlots();
-    const interval = setInterval(() => fetchSlots(true), 5000);
-    const clockInterval = setInterval(() => setTime(new Date()), 1000);
-    
-    // Initial logs
-    addLog('System initialized. Awaiting sensor input.', 'info');
-    
-    return () => {
-      clearInterval(interval);
-      clearInterval(clockInterval);
+    if (mode !== 'live') return;
+    let active = true; let busy = false;
+    const controller = new AbortController();
+    const fetchSlots = async () => {
+      if(busy)return;busy=true;
+      try {
+        const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+        const res = await axios.get(`${API_URL}/api/slots`, {signal:controller.signal,timeout:8000});
+        if (active) { setSlots(Array.isArray(res.data)?res.data:[]); setLiveError(''); }
+      } catch (error) { if(active){setLiveError('Live data unavailable. No simulated data is shown in this mode.');setSlots([]);} }
+      finally { busy=false;if(active)setLoading(false); }
     };
-  }, []);
+    fetchSlots();
+    const interval=setInterval(fetchSlots,5000);
+    return ()=>{active=false;controller.abort();clearInterval(interval);};
+  }, [mode]);
 
-  // Dynamic Traffic Simulation
-  useEffect(() => {
-    if (slots.length === 0 || !isSimulationActive) return;
-    const trafficInterval = setInterval(async () => {
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-      // Simulate random cars entering/leaving
-      if (Math.random() > 0.6) {
-        const availableSlots = slots.filter(s => s.status === 'available');
-        if (availableSlots.length > 0) {
-          const randomSlot = availableSlots[Math.floor(Math.random() * availableSlots.length)];
-          setAutoNavigateTarget(randomSlot);
-          addLog(`Vehicle entered Gate A. AI routing to ${randomSlot.slotId}`, 'info');
-          
-          if (availableSlots.length < 5) {
-            setInsights(prev => [{ id: Date.now(), text: "High congestion predicted in 5 mins. Recommend rerouting to overflow zone.", type: "warning" }, ...prev].slice(0,3));
-          }
-        }
-      } else if (Math.random() > 0.7) {
-        const occupiedSlots = slots.filter(s => s.status === 'occupied');
-        if (occupiedSlots.length > 0) {
-          const randomSlot = occupiedSlots[Math.floor(Math.random() * occupiedSlots.length)];
-          try {
-            await axios.put(`${API_URL}/api/free-slot/${randomSlot.slotId}`);
-            addLog(`Vehicle exited ${randomSlot.slotId}. Sensor updated.`, 'info');
-            fetchSlots(true);
-          } catch (e) {}
-        }
-      }
-    }, 12000);
-    return () => clearInterval(trafficInterval);
-  }, [slots]);
-
-  const handleSlotClick = async (slot) => {
-    if (slot.status === 'reserved') {
-      toast.error(`Slot ${slot.slotId} is reserved for VIP/Disabled parking.`);
-      return;
-    }
-    
-    try {
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-      if (slot.status === 'available') {
-        toast.success(`Navigating to Slot ${slot.slotId}...`, { icon: '🤖' });
-        addLog(`A* route calculated for ${slot.slotId}`, 'info');
-        await axios.put(`${API_URL}/api/occupy-slot/${slot.slotId}`);
-      } else if (slot.status === 'occupied') {
-        toast('Vehicle exited. Freeing slot...', { icon: '👋' });
-        await axios.put(`${API_URL}/api/free-slot/${slot.slotId}`);
-      }
-      fetchSlots(true);
-    } catch (error) {
-      console.error('Error updating slot', error);
-      toast.error('Connection error. Try again.');
-    }
+  useEffect(()=>{
+    const summary=summarizeSlots(slots);
+    setStats(summary);
+    setCurrentSurge(summary.occupancyRate>70?2.5:summary.occupancyRate>40?1.5:1);
+  },[slots]);
+  useEffect(()=>{const clock=setInterval(()=>setTime(new Date()),1000);return()=>clearInterval(clock);},[]);
+  const switchMode = (next) => {
+    if(next===mode)return;
+    setIsSimulationActive(false);setAutoNavigateTarget(null);setLiveError('');setLogs([]);
+    setSlots(next==='demo'?makeDemoSlots():[]);setLoading(next==='live');setMode(next);
+  };
+  useEffect(()=>{
+    if(mode!=='demo'||!isSimulationActive)return;
+    const timer=setInterval(()=>{
+      setSlots(prev=>{
+        const eligible=prev.filter(s=>s.status!=='reserved');
+        if(!eligible.length)return prev;
+        return toggleDemoSlot(prev,eligible[Math.floor(Math.random()*eligible.length)].slotId);
+      });
+    },12000);
+    return()=>clearInterval(timer);
+  },[mode,isSimulationActive]);
+  const handleSlotClick = (slot) => {
+    if(mode!=='demo'){toast('Live view is read-only. Switch to Demo to simulate parking.');return;}
+    if(slot.status==='reserved'){toast.error('Reserved slots cannot be modified.');return;}
+    setSlots(prev=>toggleDemoSlot(prev,slot.slotId));
+    addLog(`Demo slot ${slot.slotId} toggled`,'info');
   };
 
   const findBestSlot = () => {
@@ -221,27 +151,20 @@ const Dashboard = () => {
       return distA - distB;
     })[0];
 
-    addLog(`AI recommended ${bestSlot.slotId} (${bestSlot.predictionPercentage}% confidence)`, 'success');
+    addLog(`Heuristic suggested ${bestSlot.slotId} (${bestSlot.predictionPercentage}% confidence)`, 'success');
     playSound('scan');
     
     setAutoNavigateTarget(bestSlot);
-    toast.success(`AI Navigating to Best Slot: ${bestSlot.slotId}...`, {
+    toast.success(`Suggested demo bay: ${bestSlot.slotId}...`, {
       icon: '🧠',
       duration: 4000,
       style: { background: 'rgba(57, 255, 20, 0.1)', border: '1px solid #39ff14' }
     });
   };
 
-  const seedSlots = async () => {
-    toast.loading('Initializing AI Grid...', { id: 'seed' });
-    const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-    await axios.post(`${API_URL}/api/seed-slots`);
-    fetchSlots();
-    toast.success('AI Grid Initialized!', { id: 'seed' });
-    addLog('Grid seeded with AI simulation data', 'info');
-  };
+  const seedSlots=()=>{if(mode!=='demo')return;setSlots(makeDemoSlots());setAutoNavigateTarget(null);setIsSimulationActive(false);toast.success('Local demo grid reset');};
 
-  if (loading && slots.length === 0) {
+  if (loading && slots.length === 0 && mode === 'demo') {
     return (
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="min-h-screen flex items-center justify-center pt-20">
         <div className="flex flex-col items-center gap-6">
@@ -273,17 +196,17 @@ const Dashboard = () => {
       
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4 relative z-10">
         <div>
-          <h1 className="text-4xl font-extrabold tracking-wider flex items-center gap-3">
-            Live <span className="text-gradient">Dashboard</span>
+          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-wider flex flex-wrap items-center gap-3">
+            {mode==='demo'?'Demo':'Database'} <span className="text-gradient">Dashboard</span>
             {isSimulationActive && (
-              <span className="px-2 py-0.5 text-[10px] bg-red-500/20 text-red-400 border border-red-500/50 rounded flex items-center gap-1 animate-pulse"><div className="w-1.5 h-1.5 bg-red-500 rounded-full"></div> LIVE SIM</span>
+              <span className="px-2 py-0.5 text-[10px] bg-red-500/20 text-red-400 border border-red-500/50 rounded flex items-center gap-1 animate-pulse"><div className="w-1.5 h-1.5 bg-red-500 rounded-full"></div> SIMULATION</span>
             )}
           </h1>
-          <p className="text-gray-400 mt-1">Real-time smart city parking simulation</p>
+          <p className="text-gray-400 mt-1">{mode === "demo" ? "Local educational simulation — no shared data changes" : "Live database view — read-only"}</p><div className="flex flex-wrap gap-2 mt-3" role="group" aria-label="Parking data mode"><button type="button" aria-pressed={mode==="demo"} onClick={()=>switchMode("demo")} className="px-3 py-2 rounded-lg border border-gray-600">Demo sandbox</button><button type="button" aria-pressed={mode==="live"} onClick={()=>switchMode("live")} className="px-3 py-2 rounded-lg border border-gray-600">Live read-only</button>{mode==="demo"&&<button type="button" onClick={seedSlots} className="px-3 py-2 rounded-lg border border-gray-600">Reset demo</button>}</div>{liveError&&<p role="alert" className="text-amber-300 mt-2">{liveError}</p>}
         </div>
         
-        <div className="flex gap-4">
-          {slots.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {mode === "demo" && slots.length > 0 && (
             <>
               <motion.button 
                 whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
@@ -303,7 +226,7 @@ const Dashboard = () => {
               </motion.button>
             </>
           )}
-          {slots.length === 0 && (
+          {mode === "demo" && slots.length === 0 && (
             <motion.button 
               whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}
               onClick={seedSlots} 
@@ -339,12 +262,12 @@ const Dashboard = () => {
 
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="glass-panel p-6 rounded-3xl border-b-2 border-b-[var(--color-neon-green)] hover:-translate-y-1 transition-transform group">
           <div className="flex justify-between items-start mb-4">
-            <h3 className="text-gray-400 font-medium">AI Confidence</h3>
+            <h3 className="text-gray-400 font-medium">Example confidence</h3>
             <div className="p-2 bg-[rgba(57,255,20,0.1)] rounded-lg group-hover:bg-[rgba(57,255,20,0.2)] transition-colors">
               <Cpu className="text-[var(--color-neon-green)]" size={20} />
             </div>
           </div>
-          <div className="text-5xl font-black text-white tracking-tighter">{stats.avgConfidence}%</div>
+          <div className="text-5xl font-black text-white tracking-tighter">{mode==='demo'?stats.avgConfidence+'%':'—'}</div>
         </motion.div>
 
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }} className={`glass-panel p-6 rounded-3xl border-b-2 hover:-translate-y-1 transition-transform group ${currentSurge > 1.0 ? 'border-b-yellow-400' : 'border-b-[var(--color-neon-blue)]'}`}>
@@ -355,8 +278,8 @@ const Dashboard = () => {
             </div>
           </div>
           <div className="text-5xl font-black text-white tracking-tighter flex items-end gap-2">
-            {currentSurge}x
-            <span className="text-sm text-gray-500 font-normal mb-1">Live Price</span>
+            {mode==='demo'?currentSurge+'x':'—'}
+            <span className="text-sm text-gray-500 font-normal mb-1">Example only</span>
           </div>
         </motion.div>
       </div>
@@ -386,14 +309,14 @@ const Dashboard = () => {
             </div>
           )}
           {slots.length > 0 ? (
-            <InteractiveMap slots={slots} onSlotClick={handleSlotClick} autoNavigateTarget={autoNavigateTarget} surgeMultiplier={currentSurge} />
+            <InteractiveMap slots={slots} onSlotClick={handleSlotClick} autoNavigateTarget={autoNavigateTarget} surgeMultiplier={currentSurge} mode={mode} key={mode} />
           ) : (
             <div className="glass-panel p-12 rounded-3xl flex flex-col items-center justify-center text-center h-full border-dashed border-2 border-gray-700/50 backdrop-blur-md">
               <div className="p-6 bg-gray-900/50 rounded-full mb-6">
                 <AlertCircle size={64} className="text-gray-600" />
               </div>
-              <h3 className="text-2xl font-bold mb-3 text-white">Grid Offline</h3>
-              <p className="text-gray-400 max-w-md mx-auto">Sensors are currently disconnected. Initialize the AI Grid to boot up the system and connect to parking node endpoints.</p>
+              <h3 className="text-2xl font-bold mb-3 text-white">{loading?'Loading database…':'No bays to display'}</h3>
+              <p className="text-gray-400 max-w-md mx-auto">No parking slots available in this view. Switch to Demo sandbox to explore the simulator.</p>
             </div>
           )}
         </div>
@@ -411,8 +334,8 @@ const Dashboard = () => {
               </div>
               <div className="text-right flex flex-col items-end">
                 <Sun size={36} className="text-yellow-400 mb-2 drop-shadow-[0_0_15px_rgba(250,204,21,0.6)] animate-[pulse_4s_ease-in-out_infinite]" />
-                <p className="text-2xl font-black">24°C</p>
-                <p className="text-xs text-gray-400 uppercase tracking-widest">Clear Sky</p>
+                <p className="text-2xl font-black">—</p>
+                <p className="text-xs text-gray-400 uppercase tracking-widest">Weather not connected</p>
               </div>
             </div>
 
@@ -421,17 +344,17 @@ const Dashboard = () => {
                 <div className="p-1.5 bg-[var(--color-neon-green)]/20 rounded text-[var(--color-neon-green)]">
                   <TrendingUp size={16} />
                 </div>
-                <h4 className="font-bold text-sm text-gray-300">AI Traffic Prediction</h4>
+                <h4 className="font-bold text-sm text-gray-300">Parking occupancy</h4>
               </div>
               <div className="flex justify-between text-sm mb-1">
-                <span className="text-gray-400">Current Congestion</span>
+                <span className="text-gray-400">Occupied or reserved</span>
                 <span className="font-bold text-white">{stats.occupancyRate}%</span>
               </div>
               <div className="w-full bg-gray-900 rounded-full h-1.5 mb-3 overflow-hidden">
                 <div className={`h-full rounded-full transition-all duration-1000 ${stats.occupancyRate > 80 ? 'bg-red-500 shadow-[0_0_10px_red]' : 'bg-[var(--color-neon-green)] shadow-[0_0_10px_var(--color-neon-green)]'}`} style={{ width: `${stats.occupancyRate}%` }}></div>
               </div>
               <p className="text-xs text-gray-500 leading-relaxed">
-                {stats.occupancyRate > 80 ? "High congestion detected. Routing vehicles to alternate zones." : "Optimal traffic flow. Average fuel savings: 12%."}
+                {stats.occupancyRate > 80 ? "High occupancy in this grid." : "Occupancy calculated from the displayed bays."}
               </p>
             </div>
           </div>
@@ -439,11 +362,11 @@ const Dashboard = () => {
           <div className="glass-panel p-6 rounded-3xl border-purple-500/20 bg-gradient-to-br from-[rgba(20,20,30,0.9)] to-purple-900/10">
             <h3 className="text-lg font-bold mb-4 flex items-center gap-2 border-b border-gray-800 pb-3">
               <Lightbulb size={20} className="text-purple-400" />
-              Intelligent AI Insights
+              Simulation examples
             </h3>
             <div className="space-y-3">
               <AnimatePresence>
-                {insights.map(insight => (
+                {(mode==='demo'?insights:[]).map(insight => (
                   <motion.div
                     key={insight.id}
                     initial={{ opacity: 0, x: 20 }}
@@ -470,7 +393,7 @@ const Dashboard = () => {
           <div className="glass-panel p-6 rounded-3xl flex-grow flex flex-col border-[rgba(255,255,255,0.05)]">
             <h3 className="text-lg font-bold mb-6 flex items-center gap-2 border-b border-gray-800 pb-4">
               <Activity size={20} className="text-[var(--color-neon-blue)] animate-pulse" />
-              Live Activity Logs
+              Local activity logs
             </h3>
             <div className="space-y-4 overflow-y-auto pr-2 custom-scrollbar flex-grow">
               <AnimatePresence>
