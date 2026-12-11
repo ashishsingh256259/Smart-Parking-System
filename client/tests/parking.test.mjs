@@ -1,0 +1,10 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {makeDemoSlots,toggleDemoSlot,summarizeSlots} from '../src/utils/parkingDemo.mjs';
+import {aStar} from '../src/algorithms/aStar.js';
+test('demo grid has fifteen distinct bays and reserved bays cannot toggle',()=>{const a=makeDemoSlots();assert.equal(a.length,15);assert.equal(new Set(a.map(s=>s.slotId)).size,15);const reserved=a.find(s=>s.status==='reserved');assert.deepEqual(toggleDemoSlot(a,reserved.slotId),a);});
+test('local toggling does not mutate previous state',()=>{const a=makeDemoSlots(),s=a.find(s=>s.status==='available'),b=toggleDemoSlot(a,s.slotId);assert.equal(s.status,'available');assert.equal(b.find(x=>x.slotId===s.slotId).status,'occupied');assert.equal(summarizeSlots(b).occupied,summarizeSlots(a).occupied+1);});
+test('empty grid summary is finite',()=>assert.equal(summarizeSlots([]).occupancyRate,0));
+test('A star returns shortest valid route avoiding occupied cells',()=>{const result=aStar(5,5,{x:1,y:0},{x:2,y:2},[{x:2,y:0},{x:2,y:1}]);assert.equal(result.path.length,4);assert.ok(!result.path.some(p=>p.x===2&&p.y===1));});
+test('blocked and unreachable paths fail safely',()=>{assert.equal(aStar(5,5,{x:1,y:0},{x:2,y:2},[{x:2,y:2}]).path.length,0);assert.equal(aStar(5,5,{x:1,y:0},{x:2,y:2},[{x:0,y:0},{x:2,y:0},{x:1,y:1}]).path.length,0);});
+test('invalid coordinates do not throw',()=>assert.deepEqual(aStar(5,5,{x:-1,y:0},{x:2,y:2},[]),{path:[],visitedNodes:[]}));
